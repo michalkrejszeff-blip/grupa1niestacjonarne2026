@@ -7,6 +7,7 @@ from magazyn import (
     wydanie,
     sortuj_towary,
     szukaj_towary,
+    pobierz_krotki_termin,
     pobierz_niskie_stany,
 )
 
@@ -17,11 +18,14 @@ st.set_page_config(
 )
 
 st.title("📦 Magazyn Towarów Spożywczych")
-st.caption("Etap 1 • Pamięć sesji • Indeksy SKU, wyszukiwarka, daty i sortowanie")
+st.caption("Etap 1 • Pamięć sesji • Indeksy SKU, ceny netto/brutto, zapotrzebowanie 14d i kontrola terminów")
 
 # Generujemy dane tylko raz na sesję użytkownika
 if "towary" not in st.session_state:
     st.session_state["towary"] = generuj_towary(seed=42)
+
+if "komunikat" not in st.session_state:
+    st.session_state["komunikat"] = None
 
 KATEGORIE_DOMYSLNE = [
     "Zboża i mąki",
@@ -42,7 +46,7 @@ ETYKIETY_SORTOWANIA = {
 
 
 def _przygotuj_widok_tabeli(df: pd.DataFrame) -> pd.DataFrame:
-    """Formatuje daty i dodaje informację o liczbie dni do końca terminu przydatności."""
+    """Formatuje daty, ceny oraz wylicza dni do końca terminu i wartości pozycji."""
     if df.empty:
         return pd.DataFrame(
             columns=[
@@ -50,6 +54,12 @@ def _przygotuj_widok_tabeli(df: pd.DataFrame) -> pd.DataFrame:
                 "nazwa",
                 "kategoria",
                 "liczba",
+                "zapotrzebowanie_14d",
+                "cena_netto",
+                "stawka_vat",
+                "cena_brutto",
+                "wartosc_netto",
+                "wartosc_brutto",
                 "dni_do_konca",
                 "termin_przydatnosci",
                 "data_przyjecia",
@@ -60,6 +70,8 @@ def _przygotuj_widok_tabeli(df: pd.DataFrame) -> pd.DataFrame:
     dzis = pd.Timestamp(date.today())
     widok = df.copy()
     widok["dni_do_konca"] = (widok["termin_przydatnosci"] - dzis).dt.days
+    widok["wartosc_netto"] = (widok["liczba"] * widok["cena_netto"]).round(2)
+    widok["wartosc_brutto"] = (widok["liczba"] * widok["cena_brutto"]).round(2)
 
     for kol_daty in ["termin_przydatnosci", "data_przyjecia", "data_wydania"]:
         widok[kol_daty] = widok[kol_daty].dt.strftime("%Y-%m-%d").fillna("—")
@@ -70,6 +82,12 @@ def _przygotuj_widok_tabeli(df: pd.DataFrame) -> pd.DataFrame:
             "nazwa",
             "kategoria",
             "liczba",
+            "zapotrzebowanie_14d",
+            "cena_netto",
+            "stawka_vat",
+            "cena_brutto",
+            "wartosc_netto",
+            "wartosc_brutto",
             "dni_do_konca",
             "termin_przydatnosci",
             "data_przyjecia",
@@ -78,27 +96,46 @@ def _przygotuj_widok_tabeli(df: pd.DataFrame) -> pd.DataFrame:
     ]
 
 
+KONFIGURACJA_KOLUMN = {
+    "indeks": st.column_config.TextColumn("Indeks SKU", width="small"),
+    "nazwa": st.column_config.TextColumn("Nazwa towaru", width="large"),
+    "kategoria": st.column_config.TextColumn("Kategoria", width="medium"),
+    "liczba": st.column_config.NumberColumn("Stan (szt.)", format="%d szt."),
+    "zapotrzebowanie_14d": st.column_config.NumberColumn("Zapotrzebowanie 14d", format="%d szt."),
+    "cena_netto": st.column_config.NumberColumn("Netto (szt.)", format="%.2f zł"),
+    "stawka_vat": st.column_config.NumberColumn("VAT", format="%d%%"),
+    "cena_brutto": st.column_config.NumberColumn("Brutto (szt.)", format="%.2f zł"),
+    "wartosc_netto": st.column_config.NumberColumn("Wartość netto", format="%.2f zł"),
+    "wartosc_brutto": st.column_config.NumberColumn("Wartość brutto", format="%.2f zł"),
+    "dni_do_konca": st.column_config.NumberColumn("Dni do terminu", format="%d dni"),
+    "termin_przydatnosci": st.column_config.TextColumn("Termin ważności"),
+    "data_przyjecia": st.column_config.TextColumn("Data przyjęcia"),
+    "data_wydania": st.column_config.TextColumn("Data wydania"),
+}
+
+# Wyraźny komunikat po ostatniej operacji przyjęcia lub wydania
+if st.session_state["komunikat"] is not None:
+    st.success(st.session_state["komunikat"])
+
 df_baza = st.session_state["towary"]
+wartosc_magazynu_netto = float((df_baza["liczba"] * df_baza["cena_netto"]).sum())
+wartosc_magazynu_brutto = float((df_baza["liczba"] * df_baza["cena_brutto"]).sum())
 
 # Górny pasek podsumowania (KPI)
 k1, k2, k3, k4 = st.columns(4)
 k1.metric("Liczba indeksów (SKU)", len(df_baza))
-k2.metric("Łączna liczba sztuk", int(df_baza["liczba"].sum()))
-k3.metric("Niskie stany (≤ 10 szt.)", len(pobierz_niskie_stany(df_baza, prog=10)))
-blisko_terminu = int(
-    ((df_baza["termin_przydatnosci"] - pd.Timestamp(date.today())).dt.days <= 30).sum()
-)
-k4.metric("Termin ≤ 30 dni", blisko_terminu)
+k2.metric("Łączny stan / Zapotrzebowanie 14d", f"{int(df_baza['liczba'].sum())} / {int(df_baza['zapotrzebowanie_14d'].sum())} szt.")
+k3.metric("Wartość magazynu netto", f"{wartosc_magazynu_netto:.2f} zł")
+k4.metric("Wartość magazynu brutto", f"{wartosc_magazynu_brutto:.2f} zł")
 
 st.divider()
 
-# Dwukolumnowy układ: po lewej formularz ruchu, po prawej wyszukiwarka + tabela
+# Dwukolumnowy układ: po lewej formularz ruchu, po prawej wyszukiwarka + tabela główna
 kol_lewa, kol_prawa = st.columns([1.05, 1.95], gap="large")
 
 with kol_lewa:
     st.subheader("📝 Przyjęcie / Wydanie")
 
-    # Szybka podpowiedź dostępnych indeksów i nazw
     lista_podpowiedzi = [
         f"{row['indeks']} — {row['nazwa']} ({row['liczba']} szt.)"
         for _, row in df_baza.iterrows()
@@ -110,7 +147,6 @@ with kol_lewa:
 
     domyslna_nazwa = ""
     if wybrany_gotowiec != "— Wpisz ręcznie lub wybierz —":
-        # Wyciągamy samą nazwę towaru po znaku '—'
         srodek = wybrany_gotowiec.split("—", 1)[1].strip()
         domyslna_nazwa = srodek.rsplit("(", 1)[0].strip()
 
@@ -118,7 +154,7 @@ with kol_lewa:
         nazwa_towaru = st.text_input(
             "Towar (nazwa lub indeks SKU)",
             value=domyslna_nazwa,
-            placeholder="np. Mleko UHT 3,2% (1 l) lub SKU-007",
+            placeholder="np. Masło ekstra 82% (200 g) lub SKU-010",
         )
         ilosc = st.number_input("Ilość", min_value=1, step=1, value=1)
 
@@ -134,6 +170,16 @@ with kol_lewa:
             "Termin przydatności",
             value=date.today() + timedelta(days=90),
         )
+
+        c1, c2, c3 = st.columns(3)
+        with c1:
+            cena_netto = st.number_input("Cena netto (zł)", min_value=0.0, step=0.1, value=5.0)
+        with c2:
+            stawka_vat = st.selectbox("VAT (%)", options=[5, 8, 23], index=0)
+        with c3:
+            zapotrzebowanie_14d = st.number_input(
+                "Zapotrzebowanie 14d (szt.)", min_value=0, step=1, value=15
+            )
 
         st.markdown("**Daty operacji:**")
         d1, d2 = st.columns(2)
@@ -154,10 +200,14 @@ with kol_lewa:
                     kategoria=kategoria,
                     termin_przydatnosci=termin_przydatnosci,
                     data_przyjecia=data_przyjecia,
+                    cena_netto=float(cena_netto),
+                    stawka_vat=int(stawka_vat),
+                    zapotrzebowanie_14d=int(zapotrzebowanie_14d),
                 )
-                st.success(
-                    f"Przyjęto: {nazwa_towaru.strip()} ({int(ilosc)} szt.) | "
-                    f"Data przyjęcia: {data_przyjecia}"
+                st.session_state["komunikat"] = (
+                    f"✅ DODANO DO MAGAZYNU: {nazwa_towaru.strip()} — +{int(ilosc)} szt. "
+                    f"(data przyjęcia: {data_przyjecia}, netto: {float(cena_netto):.2f} zł, "
+                    f"VAT: {int(stawka_vat)}%, zapotrzebowanie 14d: {int(zapotrzebowanie_14d)} szt.)"
                 )
             else:
                 st.session_state["towary"] = wydanie(
@@ -166,9 +216,9 @@ with kol_lewa:
                     int(ilosc),
                     data_wydania=data_wydania,
                 )
-                st.success(
-                    f"Wydano: {nazwa_towaru.strip()} ({int(ilosc)} szt.) | "
-                    f"Data wydania: {data_wydania}"
+                st.session_state["komunikat"] = (
+                    f"📤 WYDANO Z MAGAZYNU: {nazwa_towaru.strip()} — -{int(ilosc)} szt. "
+                    f"(data wydania: {data_wydania})"
                 )
             st.rerun()
         except ValueError as blad:
@@ -177,12 +227,11 @@ with kol_lewa:
 with kol_prawa:
     st.subheader("🔎 Wyszukiwarka, filtry i sortowanie")
 
-    # Panel wyszukiwania i filtrowania
     w1, w2 = st.columns([2, 1])
     with w1:
         fraza_wyszukiwania = st.text_input(
             "Szukaj produktu (indeks SKU, nazwa, kategoria)",
-            placeholder="Wpisz np. SKU-010, mleko, zboża lub mąkę...",
+            placeholder="Wpisz np. SKU-010, masło, nabiał lub sok...",
         )
     with w2:
         kategorie_w_bazie = sorted(st.session_state["towary"]["kategoria"].unique().tolist())
@@ -191,7 +240,6 @@ with kol_prawa:
             options=["Wszystkie"] + kategorie_w_bazie,
         )
 
-    # Panel sortowania
     s1, s2 = st.columns([2, 1])
     with s1:
         wybrane_kryterium = st.selectbox(
@@ -224,21 +272,33 @@ with kol_prawa:
         _przygotuj_widok_tabeli(df_posortowany),
         use_container_width=True,
         hide_index=True,
-        column_config={
-            "indeks": st.column_config.TextColumn("Indeks SKU", width="small"),
-            "nazwa": st.column_config.TextColumn("Nazwa towaru", width="large"),
-            "kategoria": st.column_config.TextColumn("Kategoria", width="medium"),
-            "liczba": st.column_config.NumberColumn("Stan (szt.)", format="%d szt."),
-            "dni_do_konca": st.column_config.NumberColumn("Dni do terminu", format="%d dni"),
-            "termin_przydatnosci": st.column_config.TextColumn("Termin ważności"),
-            "data_przyjecia": st.column_config.TextColumn("Data przyjęcia"),
-            "data_wydania": st.column_config.TextColumn("Data wydania"),
-        },
+        column_config=KONFIGURACJA_KOLUMN,
     )
 
+# Dodatkowa tabela: termin przydatności krótszy niż 1 tydzień (< 7 dni)
 st.divider()
+st.subheader("⏳ Termin przydatności krótszy niż 1 tydzień (< 7 dni)")
 
-# Sekcja alertów niskich stanów
+df_krotki_termin = pobierz_krotki_termin(st.session_state["towary"], max_dni=7)
+if df_krotki_termin.empty:
+    st.info("Brak produktów z terminem przydatności krótszym niż 7 dni.")
+else:
+    st.warning(
+        f"Znaleziono {len(df_krotki_termin)} pozycji z terminem przydatności krótszym niż 7 dni — "
+        "wymagają pilnej rotacji lub wyprzedaży."
+    )
+    df_krotki_posortowany = sortuj_towary(
+        df_krotki_termin, kryterium="termin_przydatnosci", rosnaco=True
+    )
+    st.dataframe(
+        _przygotuj_widok_tabeli(df_krotki_posortowany),
+        use_container_width=True,
+        hide_index=True,
+        column_config=KONFIGURACJA_KOLUMN,
+    )
+
+# Kontrola niskich stanów magazynowych
+st.divider()
 st.subheader("⚠️ Kontrola stanów minimalnych (Alert zamówień)")
 prog_minimalny = st.slider("Próg ostrzegawczy (szt.):", min_value=0, max_value=30, value=10)
 
@@ -252,4 +312,6 @@ else:
         _przygotuj_widok_tabeli(df_niskie),
         use_container_width=True,
         hide_index=True,
+        column_config=KONFIGURACJA_KOLUMN,
     )
+    
