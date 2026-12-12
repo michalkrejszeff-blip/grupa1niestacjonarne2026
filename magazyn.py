@@ -42,7 +42,6 @@ def generuj_towary(seed: int = 42) -> pd.DataFrame:
     dzis = pd.Timestamp(date.today())
 
     # (nazwa, kategoria, dni_do_konca_terminu, dni_temu_przyjeto, cena_netto, vat_procent)
-    # Celowo dodano kilka produktów z krótkim terminem (< 7 dni), aby przetestować dodatkową tabelę.
     produkty = [
         ("Mąka pszenna typ 500 (1 kg)", "Zboża i mąki", 180, 14, 3.20, 5),
         ("Cukier biały kryształ (1 kg)", "Cukier i wyroby sypkie", 365, 20, 4.10, 5),
@@ -182,89 +181,3 @@ def przyjecie(
                     "termin_przydatnosci": termin_ts,
                     "data_przyjecia": przyjecie_ts,
                     "data_wydania": pd.NaT,
-                }
-            ]
-        )
-        nowy_df = pd.concat([nowy_df, nowy_wiersz], ignore_index=True)
-
-    return nowy_df
-
-
-def wydanie(
-    df: pd.DataFrame,
-    nazwa: str,
-    n: int,
-    data_wydania: date | None = None,
-) -> pd.DataFrame:
-    """Rejestruje wydanie n sztuk towaru (po nazwie lub indeksie SKU)."""
-    nazwa_czysta = nazwa.strip()
-    if not nazwa_czysta:
-        raise ValueError("Nazwa lub indeks towaru nie może być pusty.")
-    if n <= 0:
-        raise ValueError("Liczba wydawanych sztuk musi być większa od zera.")
-
-    wydanie_ts = (
-        pd.Timestamp(data_wydania)
-        if data_wydania is not None
-        else pd.Timestamp(date.today())
-    )
-
-    nowy_df = df.copy()
-    maska = _dopasuj_towar(nowy_df, nazwa_czysta)
-
-    if not maska.any():
-        raise ValueError(f"Brak towaru '{nazwa_czysta}' w magazynie.")
-
-    aktualny_stan = int(nowy_df.loc[maska, "liczba"].iloc[0])
-
-    if aktualny_stan < n:
-        raise ValueError(
-            f"Niewystarczający stan towaru '{nazwa_czysta}'. "
-            f"Dostępne: {aktualny_stan} szt., próba wydania: {n} szt."
-        )
-
-    nowy_df.loc[maska, "liczba"] = aktualny_stan - int(n)
-    nowy_df.loc[maska, "data_wydania"] = wydanie_ts
-    return nowy_df
-
-
-def sortuj_towary(
-    df: pd.DataFrame,
-    kryterium: str = "alfabet",
-    rosnaco: bool = True,
-) -> pd.DataFrame:
-    """Sortuje towary według: alfabet, termin_przydatnosci, data_przyjecia lub data_wydania."""
-    mapa_kolumn = {
-        "alfabet": "nazwa",
-        "termin_przydatnosci": "termin_przydatnosci",
-        "data_przyjecia": "data_przyjecia",
-        "data_wydania": "data_wydania",
-    }
-
-    if kryterium not in mapa_kolumn:
-        raise ValueError(
-            f"Nieznane kryterium sortowania: '{kryterium}'. "
-            f"Dostępne: {', '.join(mapa_kolumn.keys())}."
-        )
-
-    kolumna = mapa_kolumn[kryterium]
-
-    if kolumna == "nazwa":
-        posortowane = df.assign(_klucz_tekst=df["nazwa"].str.lower()).sort_values(
-            by="_klucz_tekst",
-            ascending=rosnaco,
-            na_position="last",
-        )
-        return posortowane.drop(columns=["_klucz_tekst"]).reset_index(drop=True)
-
-    return df.sort_values(
-        by=kolumna,
-        ascending=rosnaco,
-        na_position="last",
-    ).reset_index(drop=True)
-
-
-def szukaj_towary(
-    df: pd.DataFrame,
-    fraza: str = "",
-    kategoria: str =
