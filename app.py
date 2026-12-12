@@ -20,7 +20,6 @@ st.set_page_config(
 st.title("📦 Magazyn Towarów Spożywczych")
 st.caption("Etap 1 • Pamięć sesji • Indeksy SKU, ceny netto/brutto, zapotrzebowanie 14d i kontrola terminów")
 
-# Generujemy dane tylko raz na sesję użytkownika
 if "towary" not in st.session_state:
     st.session_state["towary"] = generuj_towary(seed=42)
 
@@ -113,7 +112,6 @@ KONFIGURACJA_KOLUMN = {
     "data_wydania": st.column_config.TextColumn("Data wydania"),
 }
 
-# Wyraźny komunikat po ostatniej operacji przyjęcia lub wydania
 if st.session_state["komunikat"] is not None:
     st.success(st.session_state["komunikat"])
 
@@ -121,16 +119,17 @@ df_baza = st.session_state["towary"]
 wartosc_magazynu_netto = float((df_baza["liczba"] * df_baza["cena_netto"]).sum())
 wartosc_magazynu_brutto = float((df_baza["liczba"] * df_baza["cena_brutto"]).sum())
 
-# Górny pasek podsumowania (KPI)
 k1, k2, k3, k4 = st.columns(4)
 k1.metric("Liczba indeksów (SKU)", len(df_baza))
-k2.metric("Łączny stan / Zapotrzebowanie 14d", f"{int(df_baza['liczba'].sum())} / {int(df_baza['zapotrzebowanie_14d'].sum())} szt.")
+k2.metric(
+    "Łączny stan / Zapotrzebowanie 14d",
+    f"{int(df_baza['liczba'].sum())} / {int(df_baza['zapotrzebowanie_14d'].sum())} szt.",
+)
 k3.metric("Wartość magazynu netto", f"{wartosc_magazynu_netto:.2f} zł")
 k4.metric("Wartość magazynu brutto", f"{wartosc_magazynu_brutto:.2f} zł")
 
 st.divider()
 
-# Dwukolumnowy układ: po lewej formularz ruchu, po prawej wyszukiwarka + tabela główna
 kol_lewa, kol_prawa = st.columns([1.05, 1.95], gap="large")
 
 with kol_lewa:
@@ -275,7 +274,6 @@ with kol_prawa:
         column_config=KONFIGURACJA_KOLUMN,
     )
 
-# Dodatkowa tabela: termin przydatności krótszy niż 1 tydzień (< 7 dni)
 st.divider()
 st.subheader("⏳ Termin przydatności krótszy niż 1 tydzień (< 7 dni)")
 
@@ -297,7 +295,6 @@ else:
         column_config=KONFIGURACJA_KOLUMN,
     )
 
-# Kontrola niskich stanów magazynowych
 st.divider()
 st.subheader("⚠️ Kontrola stanów minimalnych (Alert zamówień)")
 prog_minimalny = st.slider("Próg ostrzegawczy (szt.):", min_value=0, max_value=30, value=10)
@@ -314,4 +311,3 @@ else:
         hide_index=True,
         column_config=KONFIGURACJA_KOLUMN,
     )
-    
